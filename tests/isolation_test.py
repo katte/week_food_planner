@@ -3,7 +3,7 @@
 Test di isolamento tra spazi, da lanciare contro una copia DI PROVA del sito.
 
 Iscrive due spazi nuovi (A e B), riempie A di dati (piatto con ricetta, ingrediente,
-settimana, lista della spesa, scontrino, articolo, impostazioni, un secondo utente) e
+settimana, gruppo «per chi», lista della spesa, scontrino, articolo, impostazioni, un secondo utente) e
 controlla che B non possa né vederli né toccarli, neppure indicandone gli id. Poi
 controlla che A li abbia ancora tutti e li elimina entrambi (anche se un controllo fallisce).
 
@@ -173,10 +173,14 @@ def main(base, admin_name=None):
         ingredient = A.ok("ingredient-create", {"name": "TEST pollo", "unit": "kg"})
         A.ok("dish-recipe", {"servings": 4, "lines": [
             {"ingredientId": ingredient["id"], "quantity": 200, "unit": "g", "negligible": None}]}, id=dish["id"])
+        group = A.ok("diner-group-save", {"name": "TEST Bambini", "icon": "bimbo"})[0]
+        expect_status(A, "gruppo con un simbolo che non c'è: 400", 400, "diner-group-save", {"name": "TEST Altro", "icon": "nessuno"})
+        expect_status(A, "gruppo con un nome già usato: 409", 409, "diner-group-save", {"name": "TEST Bambini", "icon": "orsetto"})
         week = A.ok("week", week=date.today().isoformat())
         key = week["week"]
+        check("la settimana porta i gruppi «per chi»", week["dinerGroups"] == [group], week["dinerGroups"])
         meals = week["meals"]
-        meals["mon"]["lunch"] = [{"dishId": dish["id"], "name": dish["name"]}]
+        meals["mon"]["lunch"] = [{"dishId": dish["id"], "name": dish["name"], "group": group["id"]}]
         A.ok("week-save", {"meals": meals, "notes": "nota di A",
                            "shopping": [{"text": "mele di A", "category": "frutta", "done": False}]}, week=key)
         A.ok("shopping-term", {"term": "mele di a", "category": "verdura"})
@@ -198,16 +202,18 @@ def main(base, admin_name=None):
         b_week = B.ok("week", week=date.today().isoformat())
         check("la settimana di B è vuota", b_week["notes"] == "" and b_week["shopping"] == [])
         check("reparti imparati", "mele di a" not in b_week["shoppingTerms"])
+        check("gruppi «per chi»", B.ok("diner-groups") == [] and b_week["dinerGroups"] == [])
         check("giorno di inizio della settimana", B.ok("me")["weekStartDay"] == 0)
         check("utenti dello spazio", [u["name"] for u in B.ok("users")] == [b_name])
         b_export = B.ok("export")
         check("dati scaricati da B: niente di A", b_export["dishes"] == [] and b_export["receipts"] == []
-              and b_export["weeks"] == [] and [u["name"] for u in b_export["users"]] == [b_name], b_export)
+              and b_export["weeks"] == [] and b_export["dinerGroups"] == []
+              and [u["name"] for u in b_export["users"]] == [b_name], b_export)
         a_export = A.ok("export")
         check("dati scaricati da A: tutti i suoi", a_export["space"]["name"] == "TEST A"
               and [d["id"] for d in a_export["dishes"]] == [dish["id"]] and len(a_export["receipts"]) == 1
               and a_export["receipts"][0]["lines"][0]["product"] == "TEST Pollo A"
-              and any(w["notes"] == "nota di A" for w in a_export["weeks"])
+              and any(w["notes"] == "nota di A" for w in a_export["weeks"]) and a_export["dinerGroups"] == [group]
               and "password_hash" not in json.dumps(a_export), a_export.keys())
 
         print("B non può toccare i dati di A (404)")
@@ -222,6 +228,8 @@ def main(base, admin_name=None):
         expect_status(B, "leggere lo scontrino", 404, "receipt", id=rec["id"])
         expect_status(B, "ricollegare lo scontrino", 404, "receipt-relink", {"lines": []}, id=rec["id"])
         expect_status(B, "eliminare lo scontrino", 404, "receipt-delete", {}, id=rec["id"])
+        expect_status(B, "modificare il gruppo «per chi»", 404, "diner-group-save", {"id": group["id"], "name": "preso", "icon": "vino"})
+        expect_status(B, "eliminare il gruppo «per chi»", 404, "diner-group-delete", {"id": group["id"]})
         expect_status(B, "togliere un utente di A", 404, "user-delete", {"username": a_name})
         expect_status(B, "cambiare la password di A", 404, "user-reset",
                       {"username": a_name, "password": "presa-presa", "repeat": "presa-presa"})
@@ -244,9 +252,10 @@ def main(base, admin_name=None):
         check("ingrediente di A ignorato nella ricetta di B", b_dish["recipe"] == [], b_dish["recipe"])
         b_week = B.ok("week", week=date.today().isoformat())
         b_meals = b_week["meals"]
-        b_meals["tue"]["dinner"] = [{"dishId": dish["id"], "name": "piatto di A?"}]
+        b_meals["tue"]["dinner"] = [{"dishId": dish["id"], "name": "piatto di A?", "group": group["id"]}]
         saved = B.ok("week-save", {"meals": b_meals, "notes": "", "shopping": []}, week=b_week["week"])
-        check("piatto di A nella settimana di B: solo nome", saved["meals"]["tue"]["dinner"] == [{"dishId": None, "name": "piatto di A?"}],
+        check("piatto e gruppo di A nella settimana di B: solo nome, per tutti",
+              saved["meals"]["tue"]["dinner"] == [{"dishId": None, "name": "piatto di A?", "group": None}],
               saved["meals"]["tue"]["dinner"])
         B.ok("receipt-save", receipt("TEST Negozio B", "TEST Pollo B", "TEST pollo", 6.0))
         b_product = next(p for p in B.ok("products") if p["name"] == "TEST Pollo B")
@@ -264,8 +273,15 @@ def main(base, admin_name=None):
         a_weeks = A.ok("weeks")
         check("note e lista della spesa", any(w["notes"] == "nota di A" and w["shopping"][0]["text"] == "mele di A"
                                              for w in a_weeks if w["shopping"]), a_weeks)
-        check("il piatto nella settimana", any(e["dishId"] == dish["id"] for w in a_weeks
-                                              for day in w["meals"].values() for e in day["lunch"]), a_weeks)
+        check("il piatto nella settimana, con il suo gruppo", any(e["dishId"] == dish["id"] and e["group"] == group["id"]
+                                                                for w in a_weeks for day in w["meals"].values()
+                                                                for e in day["lunch"]), a_weeks)
+        renamed = A.ok("diner-group-save", {"id": group["id"], "name": "TEST Piccoli", "icon": "orsetto"})
+        check("gruppo modificato", renamed == [{"id": group["id"], "name": "TEST Piccoli", "icon": "orsetto"}], renamed)
+        check("gruppo eliminato", A.ok("diner-group-delete", {"id": group["id"]}) == [])
+        check("il piatto del gruppo eliminato torna per tutti", any(e["dishId"] == dish["id"] and e["group"] is None
+                                                                  for w in A.ok("weeks") for day in w["meals"].values()
+                                                                  for e in day["lunch"]))
         check("giorno di inizio", A.ok("me")["weekStartDay"] == 3)
         check("utenti", sorted(u["name"] for u in A.ok("users")) == sorted([a_name, a2_name]))
 

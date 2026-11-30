@@ -305,6 +305,13 @@ select.input {
 }
 
 .week-grade[hidden] { display: none; }
+
+/* Una pagella per gruppo «per chi»: il simbolo del gruppo davanti al voto. */
+.week-grades { display: flex; flex-wrap: wrap; flex: none; gap: 6px; }
+.week-grades[hidden] { display: none; }
+.week-grade.is-diner { display: inline-flex; gap: 3px; width: auto; padding: 0 8px 0 6px; }
+.grade-icon { font-size: 0.75em; line-height: 1; }
+.grade-label { font-size: 11px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; opacity: 0.85; }
 .week-grade:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .week-title h1 {
@@ -407,8 +414,10 @@ select.input {
   text-transform: uppercase;
 }
 
+/* Altezza dal contenuto (flex-basis auto): con base 0 e piatti che vanno a capo il browser
+   calcolava la cella troppo bassa, e l'ultimo piatto finiva sotto il giorno seguente. */
 .slot {
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
@@ -784,6 +793,36 @@ select.input {
 .score-rule { opacity: 0.75; }
 .score-tip { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-3); }
 
+.score-diners { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+
+.score-diner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.score-diner[aria-selected="true"] { border-color: var(--ink-2); background: var(--paper-sunk); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink-2); }
+
+.grade-pill {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
+}
+
 /* Pasti con il gruppo toccato: elenco nel riquadro e bordo del suo colore nel tabellone. */
 .score-detail { margin-top: 10px; padding: 8px 12px; border-left: 3px solid var(--fg); background: var(--paper-sunk); border-radius: 0 10px 10px 0; font-size: 13px; }
 .score-detail p { margin: 0; color: var(--ink-2); }
@@ -1032,6 +1071,7 @@ select.input {
 .history-title:hover { color: var(--accent); }
 .history-meta { font-size: 13px; color: var(--ink-3); }
 .week-grade.history-grade { width: 30px; height: 30px; border-radius: 9px; font-size: 18px; text-decoration: none; }
+.week-grade.history-grade.is-diner { width: auto; padding: 0 7px 0 5px; }
 .history-open { margin-left: auto; }
 
 .badge {
@@ -1543,6 +1583,104 @@ ul.notice { padding-left: 32px; }
 /* ---------- Scheda dell'ingrediente ---------- */
 
 .ingredient-card-body { padding: 0 22px 20px; }
+
+/* ---------- Per chi: gruppi (es. adulti, bambini) e il loro simbolo ---------- */
+
+/* Accanto al piatto, piccolo: senza gruppo il piatto è per tutti e non c'è niente. */
+.diner-mark { flex: none; margin-right: 3px; font-size: 0.95em; line-height: 1; }
+.chip-name[data-action] { cursor: pointer; }
+.chip-name[data-action]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mini-cell .diner-mark { display: inline; margin-right: 4px; }
+
+/* Nella scelta del piatto: per chi è. */
+.picker-for { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 18px 6px; font-size: 13px; }
+.picker-for:empty { display: none; }
+.for-label { font-weight: 600; color: var(--ink-3); }
+.for-options { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.for-option {
+  padding: 4px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.for-option[aria-checked="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+
+.diners-body { padding: 0 22px 20px; overflow-x: hidden; }
+.diners-question { margin: 0 0 8px; font-weight: 600; }
+.diners-choices { display: grid; gap: 6px; }
+
+.diners-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.diners-choice:hover { border-color: var(--rule-strong); }
+.diners-choice[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.diners-icon { flex: none; width: 24px; font-size: 18px; line-height: 1; text-align: center; }
+.diners-switch { margin-top: 14px; }
+
+.diners-list { margin: 0 0 16px; padding: 0; list-style: none; }
+.diners-list li { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--rule); }
+.diners-list li.is-editing { background: var(--accent-soft); border-radius: 8px; }
+.diners-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+.diners-form { display: grid; gap: 12px; }
+.diners-form h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.icon-grid legend { margin-bottom: 6px; padding: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+
+.icon-option {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 42px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  font-size: 21px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* La casella resta (tastiera, «obbligatorio») ma invisibile sopra il simbolo. */
+.icon-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.icon-option:hover { border-color: var(--rule-strong); }
+.icon-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.icon-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.diners-actions { display: flex; gap: 8px; }
 .card-message { margin: 0 0 12px; }
 .card-message[hidden] { display: none; }
 .card-section + .card-section { margin-top: 18px; }
@@ -1929,7 +2067,9 @@ ul.notice { padding-left: 32px; }
   .app { padding: 12px 16px 40px; }
 
   .week-toolbar { gap: 10px; }
-  .week-title { flex: 1; justify-content: center; gap: 8px; text-align: center; }
+  .week-title { flex: 1; flex-wrap: wrap; justify-content: center; gap: 8px; text-align: center; }
+  /* Con un voto per gruppo, i voti stanno sotto il titolo: accanto lo stringerebbero troppo. */
+  .week-title .week-grades:has(.is-diner) { flex-basis: 100%; justify-content: center; }
   .week-grade { width: 32px; height: 32px; border-radius: 9px; font-size: 19px; }
   .week-actions { width: 100%; justify-content: space-between; margin-left: 0; }
 
@@ -2020,6 +2160,7 @@ ul.notice { padding-left: 32px; }
   .day { min-height: 0; }
   .chip { padding: 0; border: 0; min-height: 0; font-size: 13px; }
   .chip-name::before { content: "• "; }
+  .diner-mark + .chip-name::before { content: none; }
 
   /* Lista della spesa: righe più basse e, se non basta una colonna, la seconda. */
   .shopping-cell { overflow: hidden; }

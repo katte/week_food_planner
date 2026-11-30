@@ -200,12 +200,14 @@ const sortedGroups = (groups) => FOOD_GROUPS.filter((g) => groups.has(g.key));
 
 // Pasti della settimana con ogni gruppo, punti, voto e piatti di cui non si conosce nessun gruppo.
 // slots: i pasti pianificati, con i gruppi di ogni piatto ({ day, meal, groups, dishes: [{ name, groups }] }).
-function weekScore(week) {
+// eats: quali piatti contano (per la pagella di un gruppo «per chi», diners.js); se no, tutti.
+function weekScore(week, eats = () => true) {
   const counts = Object.fromEntries(FOOD_GROUPS.map((g) => [g.key, 0]));
   const unknown = new Set();
   const slots = [];
   for (const [day, mealsOfDay] of Object.entries(week.meals)) {
-    for (const [meal, entries] of Object.entries(mealsOfDay)) {
+    for (const [meal, all] of Object.entries(mealsOfDay)) {
+      const entries = all.filter(eats);
       if (!entries.length) continue;
       const dishes = entries.map((entry) => {
         const dish = state.dishes.find((d) => d.id === entry.dishId);
@@ -240,8 +242,47 @@ function weekScore(week) {
   return { meals, slots, items, total, grade: FOOD_GRADES.find(([min]) => total >= min)[1], unknown: [...unknown] };
 }
 
+// Nelle settimane con piatti solo per alcuni, la pagella «di tutti»: solo i piatti per tutti.
+const EVERYONE = { id: '', name: 'tutti', icon: null };
+const dinerKey = (diner) => diner?.id ?? '';
+const dinerLabel = (diner) => (diner.icon ? `${dinerIcon(diner)} ${esc(diner.name)}` : 'Tutti');
+
+// Le pagelle della settimana: una sola, oppure, se ci sono piatti solo per alcuni (es. la pasta
+// solo per i bambini), quella di tutti con i piatti per tutti e una per ogni gruppo che ha piatti
+// suoi, con quelli per tutti più i suoi. [{ diner: gruppo, EVERYONE o null, score }]
+function weekScores(week) {
+  const own = new Set();
+  for (const day of Object.values(week.meals)) {
+    for (const entries of Object.values(day)) for (const e of entries) if (dinerGroup(e.group)) own.add(e.group);
+  }
+  if (!own.size) return [{ diner: null, score: weekScore(week) }];
+  // Un gruppo eliminato nel frattempo vale come «per tutti».
+  const common = (e) => !dinerGroup(e.group);
+  return [
+    { diner: EVERYONE, score: weekScore(week, common) },
+    ...state.dinerGroups.filter((g) => own.has(g.id))
+      .map((diner) => ({ diner, score: weekScore(week, (e) => common(e) || e.group === diner.id) })),
+  ];
+}
+
+// Il voto di una pagella, con il simbolo del gruppo (o «tutti») se ce n'è una per gruppo. Con href
+// è un collegamento (storico), se no un pulsante che porta al dettaglio sotto il tabellone.
+function gradeBadge(diner, s, href = null) {
+  const cls = `week-grade grade-${s.grade.toLowerCase()}${diner ? ' is-diner' : ''}`;
+  const mark = diner?.icon ? `<span class="grade-icon" aria-hidden="true">${dinerIcon(diner)}</span>`
+    : diner ? '<span class="grade-label" aria-hidden="true">tutti</span>' : '';
+  const inner = `${mark}${s.grade}`;
+  const who = diner ? `Pagella di ${diner.name}` : 'Pagella della settimana';
+  const label = `${who}: ${s.grade}, ${s.total} punti su 100`;
+  if (href) return `<a class="${cls} history-grade" href="${href}" title="${esc(who)}: ${s.total}/100" aria-label="${esc(label)}">${inner}</a>`;
+  return `<button type="button" class="${cls}" data-action="score-scroll" data-diner="${dinerKey(diner)}"
+    title="${esc(who)}: ${s.total}/100. Tocca per il dettaglio" aria-label="${esc(label)}. Vai al dettaglio">${inner}</button>`;
+}
+
 // Gruppo aperto nel riquadro della pagella: i suoi pasti sono elencati ed evidenziati nel tabellone.
 let scoreOpenGroup = null;
+// Gruppo «per chi» di cui il riquadro mostra la pagella, quando ce n'è una per gruppo ('' = tutti).
+let scoreDiner = '';
 
 // I pasti della settimana con il gruppo, nell'ordine del tabellone; per la verdura anche quelli senza.
 function scoreDetailHtml(s, key) {
@@ -273,15 +314,20 @@ function scoreItemText(item, meals) {
 function renderWeekScore() {
   const el = document.getElementById('week-score');
   if (!el || !state.week) return;
-  const s = weekScore(state.week);
-  const badge = document.getElementById('week-grade');
-  badge.hidden = el.hidden = s.meals === 0;
-  if (!s.meals) return;
-  badge.textContent = s.grade;
-  badge.className = `week-grade grade-${s.grade.toLowerCase()}`;
-  badge.title = `Pagella della settimana: ${s.total}/100. Tocca per il dettaglio`;
-  badge.setAttribute('aria-label', `Pagella della settimana: ${s.grade}, ${s.total} punti su 100. Vai al dettaglio`);
+  const scores = weekScores(state.week).filter(({ score }) => score.meals);
+  const grades = document.getElementById('week-grades');
+  grades.hidden = el.hidden = !scores.length;
+  if (!scores.length) return;
+  grades.innerHTML = scores.map(({ diner, score }) => gradeBadge(diner, score)).join('');
+  if (!scores.some(({ diner }) => dinerKey(diner) === scoreDiner)) scoreDiner = dinerKey(scores[0].diner);
+  const { diner, score: s } = scores.find(({ diner: d }) => dinerKey(d) === scoreDiner);
   if (!s.items.some((i) => i.key === scoreOpenGroup)) scoreOpenGroup = null;
+  // Una pagella per gruppo: si sceglie quale vedere.
+  const tabs = diner ? `
+    <div class="score-diners" role="tablist" aria-label="Pagella di">${scores.map(({ diner: d, score }) => `
+      <button type="button" class="score-diner" role="tab" aria-selected="${d.id === scoreDiner}" data-action="score-diner"
+        data-diner="${d.id}">${dinerLabel(d)} <span class="grade-pill grade-${score.grade.toLowerCase()}">${score.grade}</span></button>`).join('')}
+    </div>` : '';
   const howOpen = el.querySelector('.score-how')?.open ? ' open' : ''; // resta aperto mentre si cambia il menù
   const unknown = s.unknown.length ? `
     <p class="score-unknown">${ICONS.warn}<span>Non so cosa contengono: ${esc(s.unknown.join(', '))}.
@@ -289,8 +335,10 @@ function renderWeekScore() {
   el.innerHTML = `
     <span class="score-grade grade-${s.grade.toLowerCase()}" title="${s.total} punti su 100">${s.grade}</span>
     <div class="score-body">
-      <p class="score-title"><b>Pagella della settimana</b>
-        <span class="muted">${s.total}/100 · ${plural(s.meals, 'pasto', 'pasti')} · dieta mediterranea</span></p>
+      ${tabs}
+      <p class="score-title"><b>${diner ? `Pagella di ${esc(diner.name)}` : 'Pagella della settimana'}</b>
+        <span class="muted">${s.total}/100 · ${plural(s.meals, 'pasto', 'pasti')}${diner === EVERYONE ? ' · solo i piatti per tutti'
+          : diner ? ` · piatti per tutti e per ${esc(diner.name.toLowerCase())}` : ''} · dieta mediterranea</span></p>
       <ul class="score-items">${s.items.map((i) => `
         <li><button type="button" class="score-item fg fg-${i.key}${i.ok ? ' is-ok' : ' is-off'}" data-action="score-group"
           data-group="${i.key}" aria-expanded="${i.key === scoreOpenGroup}">${scoreItemText(i, s.meals)}</button></li>`).join('')}</ul>
@@ -306,7 +354,11 @@ function renderWeekScore() {
           Poi si confrontano con le frequenze della piramide della dieta mediterranea: verdura a ogni pasto (30 punti),
           pesce e legumi almeno 2 volte (15 punti ciascuno), carne rossa al massimo 1 (15), salumi al massimo 1 (10),
           carne bianca al massimo 3, uova al massimo 4, formaggi al massimo 3 (5 punti ciascuno). Per ogni volta di
-          troppo si perde metà dei punti del gruppo. Voto: A da 85 punti, B da 70, C da 55, D da 40, poi E.</p>
+          troppo si perde metà dei punti del gruppo. Voto: A da 85 punti, B da 70, C da 55, D da 40, poi E.
+          Se nella settimana ci sono piatti solo per alcuni (es. adulti, bambini), c'è la pagella di tutti, con i soli
+          piatti per tutti, e una per ogni gruppo che ha piatti suoi, con quelli per tutti più i suoi. Le regole sono
+          le stesse, perché le linee guida danno anche ai bambini le stesse frequenze degli adulti, con porzioni più
+          piccole.</p>
       </details>
     </div>`;
   // Nel tabellone, il bordo del colore del gruppo aperto sui pasti che lo contengono.
@@ -372,7 +424,15 @@ Object.assign(actions, {
     scoreOpenGroup = scoreOpenGroup === el.dataset.group ? null : el.dataset.group;
     renderWeekScore();
   },
-  'score-scroll': () => document.getElementById('week-score')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+  'score-scroll': (el) => {
+    scoreDiner = el.dataset.diner ?? '';
+    renderWeekScore();
+    document.getElementById('week-score')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  'score-diner': (el) => {
+    scoreDiner = el.dataset.diner;
+    renderWeekScore();
+  },
 });
 
 Object.assign(changeHandlers, {

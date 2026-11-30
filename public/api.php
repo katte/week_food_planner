@@ -53,7 +53,11 @@
  *   GET  api.php?action=weeks                      tutte le settimane salvate, dalla più recente
  *   GET  api.php?action=week&week=AAAA-MM-GG       la settimana che contiene quel giorno (chiave = suo primo giorno)
  *   POST api.php?action=week-save&week=AAAA-MM-GG  salva una settimana (indicata con il primo giorno) { meals, notes, shopping }
+ *                                                  (ogni piatto della settimana: { dishId, name, group: id del gruppo o null = tutti })
  *   POST api.php?action=shopping-term              ricorda il reparto di una voce della spesa { term, category }
+ *   GET  api.php?action=diner-groups               gruppi «per chi» (es. adulti, bambini) con il loro simbolo
+ *   POST api.php?action=diner-group-save           crea o modifica un gruppo { id (per modificare), name, icon }
+ *   POST api.php?action=diner-group-delete         elimina un gruppo: i suoi piatti tornano per tutti { id }
  *
  * Spesa e costi (codice in lib/groceries.php):
  *   GET  api.php?action=ingredients                ingredienti con l'ultimo prezzo
@@ -100,6 +104,13 @@ const SHOPPING_CATEGORIES = [
 const CATEGORIES = ['primo', 'secondo', 'unico', 'contorno', 'altro'];
 // Gruppi alimentari per la pagella della settimana (nomi, parole e regole in nutrition.js).
 const FOOD_GROUPS = ['verdura', 'legumi', 'pesce', 'carne_bianca', 'carne_rossa', 'salumi', 'uova', 'formaggi'];
+// Simboli dei gruppi «per chi» (i disegni, emoji, sono in diners.js) e quanti gruppi può avere uno spazio.
+const DINER_ICONS = [
+    'bimbo', 'neonato', 'adulto', 'anziano', 'donna', 'uomo', 'famiglia', 'ospiti', 'vino', 'biberon', 'orsetto',
+    'pallone', 'zaino', 'valigetta', 'casa', 'cuore', 'stella', 'foglia', 'spiga', 'pesce', 'peperoncino', 'muscolo',
+    'luna', 'torta',
+];
+const MAX_DINER_GROUPS = 12;
 const MAX_BODY = 1000000;
 
 const AUTH_COOKIE = 'wfp_auth';
@@ -182,7 +193,7 @@ function tables(): array
             throw new HttpError(500, 'Il prefisso delle tabelle in config.php può contenere solo lettere, numeri e _');
         }
         $names = [
-            'spaces', 'dishes', 'weeks', 'meals', 'shopping', 'shopping_terms', 'login_attempts', 'settings', 'users',
+            'spaces', 'dishes', 'weeks', 'diner_groups', 'meals', 'shopping', 'shopping_terms', 'login_attempts', 'settings', 'users',
             'password_resets', 'passkeys', 'passkey_challenges',
             'ingredients', 'dish_ingredients', 'products', 'product_aliases', 'receipts', 'receipt_items',
         ];
@@ -223,6 +234,17 @@ function createSchema(): void
             PRIMARY KEY (space_id, week_start),
             FOREIGN KEY (space_id) REFERENCES {$t['spaces']} (id) ON DELETE CASCADE
         ) $options",
+        "CREATE TABLE IF NOT EXISTS {$t['diner_groups']} (
+            space_id INT UNSIGNED NOT NULL,
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            name VARCHAR(30) NOT NULL,
+            icon VARCHAR(20) NOT NULL COMMENT 'simbolo: vedi DINER_ICONS',
+            position SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_name (space_id, name),
+            FOREIGN KEY (space_id) REFERENCES {$t['spaces']} (id) ON DELETE CASCADE
+        ) $options",
         "CREATE TABLE IF NOT EXISTS {$t['meals']} (
             space_id INT UNSIGNED NOT NULL,
             id INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -232,11 +254,13 @@ function createSchema(): void
             position TINYINT UNSIGNED NOT NULL,
             dish_id INT UNSIGNED NULL,
             dish_name VARCHAR(120) NOT NULL COMMENT 'copia del nome: resta anche se il piatto viene eliminato',
+            diner_group_id INT UNSIGNED NULL COMMENT 'per chi è il piatto; NULL = per tutti',
             PRIMARY KEY (id),
             KEY idx_space_week (space_id, week_start, day, meal, position),
             KEY idx_dish (dish_id),
             FOREIGN KEY (space_id, week_start) REFERENCES {$t['weeks']} (space_id, week_start) ON DELETE CASCADE,
-            FOREIGN KEY (dish_id) REFERENCES {$t['dishes']} (id) ON DELETE SET NULL
+            FOREIGN KEY (dish_id) REFERENCES {$t['dishes']} (id) ON DELETE SET NULL,
+            FOREIGN KEY (diner_group_id) REFERENCES {$t['diner_groups']} (id) ON DELETE SET NULL
         ) $options",
         "CREATE TABLE IF NOT EXISTS {$t['shopping']} (
             space_id INT UNSIGNED NOT NULL,
@@ -731,7 +755,7 @@ function loadWeeks(?string $key = null): array
     }
 
     $stmt = db()->prepare(
-        "SELECT m.week_start, m.day, m.meal, m.dish_id, COALESCE(d.name, m.dish_name) AS name
+        "SELECT m.week_start, m.day, m.meal, m.dish_id, m.diner_group_id, COALESCE(d.name, m.dish_name) AS name
          FROM {$t['meals']} m
          LEFT JOIN {$t['dishes']} d ON d.id = m.dish_id
          WHERE m.space_id = ?" . ($key === null ? '' : ' AND m.week_start = ?') . "
@@ -742,6 +766,7 @@ function loadWeeks(?string $key = null): array
         $weeks[$row['week_start']]['meals'][DAYS[(int) $row['day']]][$row['meal']][] = [
             'dishId' => $row['dish_id'] === null ? null : (string) $row['dish_id'],
             'name' => $row['name'],
+            'group' => $row['diner_group_id'] === null ? null : (string) $row['diner_group_id'],
         ];
     }
 
@@ -764,8 +789,9 @@ function getWeek(string $key): array
     return loadWeeks($key)[$key] ?? emptyWeek($key);
 }
 
-// Ripulisce la settimana inviata dal browser. $dishNames: [id => nome] dei piatti esistenti.
-function normalizeWeek(array $input, array $dishNames): array
+// Ripulisce la settimana inviata dal browser. $dishNames: [id => nome] dei piatti esistenti;
+// $groupIds: id dei gruppi «per chi» dello spazio (con un gruppo che non c'è più il piatto è per tutti).
+function normalizeWeek(array $input, array $dishNames, array $groupIds = []): array
 {
     $meals = [];
     foreach (DAYS as $day) {
@@ -779,8 +805,11 @@ function normalizeWeek(array $input, array $dishNames): array
                 $raw = $entry['dishId'] ?? null;
                 $dishId = (is_int($raw) || (is_string($raw) && ctype_digit($raw))) && isset($dishNames[(int) $raw]) ? (int) $raw : null;
                 $name = $dishId !== null ? $dishNames[$dishId] : cleanLine($entry['name'] ?? null, 120);
+                $rawGroup = $entry['group'] ?? null;
+                $group = (is_int($rawGroup) || (is_string($rawGroup) && ctype_digit($rawGroup))) && in_array((int) $rawGroup, $groupIds, true)
+                    ? (int) $rawGroup : null;
                 if ($name !== '') {
-                    $entries[] = ['dishId' => $dishId, 'name' => $name];
+                    $entries[] = ['dishId' => $dishId, 'name' => $name, 'group' => $group];
                 }
             }
             $meals[$day][$meal] = array_slice($entries, 0, 12);
@@ -827,7 +856,8 @@ function saveWeek(string $key, array $input): array
     $stmt = db()->prepare("SELECT id, name FROM {$t['dishes']} WHERE space_id = ?");
     $stmt->execute([spaceId()]);
     $dishNames = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
-    $week = normalizeWeek($input, $dishNames);
+    $groupIds = array_map('intval', array_column(listDinerGroups(), 'id'));
+    $week = normalizeWeek($input, $dishNames, $groupIds);
 
     transaction(function (PDO $pdo) use ($key, $week) {
         writeWeek($pdo, $key, $week);
@@ -850,12 +880,16 @@ function writeWeek(PDO $pdo, string $key, array $week): void
         ->execute([$space, $key, $week['notes']]);
 
     $insertMeal = $pdo->prepare(
-        "INSERT INTO {$t['meals']} (space_id, week_start, day, meal, position, dish_id, dish_name) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO {$t['meals']} (space_id, week_start, day, meal, position, dish_id, dish_name, diner_group_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     );
     foreach (DAYS as $dayIndex => $day) {
         foreach (MEALS as $meal) {
             foreach ($week['meals'][$day][$meal] as $position => $entry) {
-                $insertMeal->execute([$space, $key, $dayIndex, $meal, $position, $entry['dishId'], $entry['name']]);
+                $group = $entry['group'] ?? null; // le settimane rilette da loadWeeks hanno l'id come stringa
+                $insertMeal->execute([
+                    $space, $key, $dayIndex, $meal, $position, $entry['dishId'], $entry['name'], $group === null ? null : (int) $group,
+                ]);
             }
         }
     }
@@ -866,6 +900,71 @@ function writeWeek(PDO $pdo, string $key, array $week): void
     foreach ($week['shopping'] as $position => $item) {
         $insertItem->execute([$space, $key, $position, $item['text'], $item['category'] ?? null, $item['done'] ? 1 : 0]);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Gruppi «per chi» (es. adulti, bambini): un piatto della settimana può essere solo per
+// alcuni; senza gruppo è per tutti. Nel menù compare il simbolo scelto per il gruppo.
+// ---------------------------------------------------------------------------
+
+function listDinerGroups(): array
+{
+    $t = tables();
+    $stmt = db()->prepare("SELECT id, name, icon FROM {$t['diner_groups']} WHERE space_id = ? ORDER BY position, id");
+    $stmt->execute([spaceId()]);
+    return array_map(function (array $row) {
+        return ['id' => (string) $row['id'], 'name' => $row['name'], 'icon' => $row['icon']];
+    }, $stmt->fetchAll());
+}
+
+// { id (solo per modificare), name, icon }: restituisce tutti i gruppi.
+function saveDinerGroup(array $input): array
+{
+    $t = tables();
+    $name = cleanLine($input['name'] ?? null, 30);
+    $icon = $input['icon'] ?? null;
+    if ($name === '') {
+        throw new HttpError(400, 'Scrivi il nome del gruppo');
+    }
+    if (!in_array($icon, DINER_ICONS, true)) {
+        throw new HttpError(400, 'Scegli un simbolo per il gruppo');
+    }
+    $id = idFromInput($input['id'] ?? null);
+    $groups = listDinerGroups();
+    if ($id !== null && !in_array((string) $id, array_column($groups, 'id'), true)) {
+        throw new HttpError(404, 'Gruppo non trovato');
+    }
+    $stmt = db()->prepare("SELECT name FROM {$t['diner_groups']} WHERE space_id = ? AND name = ? AND id <> ? LIMIT 1");
+    $stmt->execute([spaceId(), $name, $id ?? 0]);
+    $clash = $stmt->fetchColumn();
+    if ($clash !== false) {
+        throw new HttpError(409, "C'è già un gruppo chiamato «{$clash}»");
+    }
+    if ($id !== null) {
+        db()->prepare("UPDATE {$t['diner_groups']} SET name = ?, icon = ? WHERE id = ? AND space_id = ?")
+            ->execute([$name, $icon, $id, spaceId()]);
+        return listDinerGroups();
+    }
+    if (count($groups) >= MAX_DINER_GROUPS) {
+        throw new HttpError(400, 'Puoi avere al massimo ' . MAX_DINER_GROUPS . ' gruppi');
+    }
+    db()->prepare(
+        "INSERT INTO {$t['diner_groups']} (space_id, name, icon, position, created_at)
+         SELECT ?, ?, ?, COALESCE(MAX(position) + 1, 0), UTC_TIMESTAMP() FROM {$t['diner_groups']} WHERE space_id = ?"
+    )->execute([spaceId(), $name, $icon, spaceId()]);
+    return listDinerGroups();
+}
+
+// I piatti del gruppo tornano per tutti (la chiave esterna li rimette a NULL).
+function deleteDinerGroup(array $input): array
+{
+    $t = tables();
+    $stmt = db()->prepare("DELETE FROM {$t['diner_groups']} WHERE id = ? AND space_id = ?");
+    $stmt->execute([idFromInput($input['id'] ?? null) ?? 0, spaceId()]);
+    if ($stmt->rowCount() === 0) {
+        throw new HttpError(404, 'Gruppo non trovato');
+    }
+    return listDinerGroups();
 }
 
 // Reparti imparati per le voci della lista della spesa: [voce ripulita => reparto].
@@ -1082,7 +1181,16 @@ $routes = [
         return array_values(loadWeeks());
     }],
     'week' => ['GET', 200, function () {
-        return getWeek(weekParam()) + ['weekStartDay' => weekStartDay(), 'shoppingTerms' => shoppingTerms()];
+        return getWeek(weekParam()) + ['weekStartDay' => weekStartDay(), 'shoppingTerms' => shoppingTerms(), 'dinerGroups' => listDinerGroups()];
+    }],
+    'diner-groups' => ['GET', 200, function () {
+        return listDinerGroups();
+    }],
+    'diner-group-save' => ['POST', 200, function () {
+        return saveDinerGroup(readJson());
+    }],
+    'diner-group-delete' => ['POST', 200, function () {
+        return deleteDinerGroup(readJson());
     }],
     'shopping-term' => ['POST', 200, function () {
         return saveShoppingTerm(readJson());

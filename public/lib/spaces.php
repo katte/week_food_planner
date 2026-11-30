@@ -321,6 +321,7 @@ function exportSpace(): array
         'ingredients' => listIngredients(),
         'products' => listProducts(),
         'receipts' => $receipts,
+        'dinerGroups' => listDinerGroups(),
         'weeks' => array_values(loadWeeks()),
         'shoppingTerms' => shoppingTerms(),
     ];

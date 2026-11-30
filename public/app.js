@@ -66,6 +66,7 @@ const state = {
   week: null, // settimana aperta: { key, meals, notes, shopping }
   lastWeekKey: null, // ultima settimana aperta: il menu «Settimana» riporta lì
   shoppingTerms: {}, // reparti imparati per le voci della spesa (shopping.js)
+  dinerGroups: [], // gruppi «per chi» (es. adulti, bambini), con il loro simbolo (diners.js)
   weekStartDay: 0, // giorno in cui iniziano le settimane: 0 = lunedì ... 6 = domenica
   editingDishId: null,
   dishFilter: { q: '', category: 'all' },
@@ -417,6 +418,7 @@ async function showWeek(match, token) {
   state.week = { key, meals: data.meals, notes: data.notes, shopping: data.shopping };
   state.lastWeekKey = key;
   state.shoppingTerms = data.shoppingTerms ?? {};
+  state.dinerGroups = data.dinerGroups ?? [];
   app.innerHTML = weekTemplate(state.week);
   renderSlots();
   renderShopping();
@@ -436,7 +438,7 @@ function weekTemplate(week) {
           <h1>${esc(weekRangeLabel(week.key))}</h1>
           <p>Settimana ${weekNumber(start)} · ${weekRelation(week.key)}</p>
         </div>
-        <button type="button" id="week-grade" class="week-grade" data-action="score-scroll" hidden></button>
+        <span id="week-grades" class="week-grades" hidden></span>
       </div>
       <a class="icon-btn" href="#/settimana/${toKey(addDays(start, 7))}" aria-label="Settimana successiva" title="Settimana successiva">${ICONS.right}</a>
       <div class="week-actions">
@@ -485,7 +487,9 @@ function weekTemplate(week) {
     <label class="week-start">La settimana inizia di
       <select class="input" data-change="week-start" aria-label="Giorno di inizio della settimana">
         ${DAYS.map((d, i) => `<option value="${i}"${i === state.weekStartDay ? ' selected' : ''}>${d.name.toLowerCase()}</option>`).join('')}
-      </select></label>`;
+      </select></label>
+    <p class="week-start">Piatti solo per alcuni (es. adulti, bambini):
+      <button type="button" class="link-btn" data-action="diners-manage">gruppi e simboli</button></p>`;
 }
 
 // position: posto nel tabellone (d1 … d7), che resta lo stesso qualunque sia il giorno di inizio.
@@ -514,7 +518,8 @@ function renderSlots() {
     slot.querySelector('.chips').innerHTML = entries
       .map((entry, i) => `
         <li class="chip" draggable="true" data-index="${i}">
-          <span class="chip-name">${esc(entry.name)}</span>
+          ${dinerMark(entry.group)}<span class="chip-name" role="button" tabindex="0" data-action="entry-for"
+            title="Tocca per scegliere per chi è">${esc(entry.name)}</span>
           <button type="button" class="chip-remove" data-action="remove-entry" aria-label="Togli ${esc(entry.name)}">${ICONS.close}</button>
         </li>`)
       .join('');
@@ -757,6 +762,7 @@ const picker = {
   search: document.getElementById('picker-search'),
   list: document.getElementById('picker-list'),
   target: null, // { day, meal }
+  group: null, // per chi è il piatto da aggiungere: id del gruppo, null = tutti
   matches: [],
   category: 'altro',
   error: '',
@@ -765,6 +771,7 @@ const picker = {
 function openPicker(dayKey, mealKey) {
   const day = weekDays(state.week.key).find((d) => d.key === dayKey);
   picker.target = { day: dayKey, meal: mealKey };
+  picker.group = null;
   picker.error = '';
   document.getElementById('picker-kicker').textContent = `${day.name} ${fmtShort.format(day.date)}`;
   document.getElementById('picker-title').textContent = MEALS.find((m) => m.key === mealKey).name;
@@ -777,7 +784,10 @@ function openPicker(dayKey, mealKey) {
 function renderPicker() {
   const raw = picker.search.value.trim();
   const q = fold(raw);
-  const inSlot = new Set(state.week.meals[picker.target.day][picker.target.meal].map((e) => e.dishId));
+  document.getElementById('picker-for').innerHTML = pickerForHtml(picker.group);
+  // Già inseriti per lo stesso gruppo (per un altro gruppo lo stesso piatto si può aggiungere).
+  const inSlot = new Set(state.week.meals[picker.target.day][picker.target.meal]
+    .filter((e) => (e.group ?? null) === picker.group).map((e) => e.dishId));
   const matches = state.dishes.filter((d) => fold(d.name).includes(q));
   const exact = q && state.dishes.some((d) => fold(d.name) === q);
   picker.matches = matches;
@@ -827,7 +837,9 @@ function renderPicker() {
 function pickDish(dish) {
   const { day, meal } = picker.target;
   const entries = state.week.meals[day][meal];
-  if (!entries.some((e) => e.dishId === dish.id)) entries.push({ dishId: dish.id, name: dish.name });
+  if (!entries.some((e) => e.dishId === dish.id && (e.group ?? null) === picker.group)) {
+    entries.push({ dishId: dish.id, name: dish.name, group: picker.group });
+  }
   picker.dialog.close();
   renderSlots();
   scheduleSave();
@@ -862,6 +874,13 @@ picker.dialog.addEventListener('click', (e) => {
   if (pick) return pickDish(state.dishes.find((d) => d.id === pick.dataset.pick));
   if (e.target.closest('[data-action="picker-create"]')) return createFromPicker();
   if (e.target.closest('[data-action="picker-close"]')) return picker.dialog.close();
+  const forOption = e.target.closest('[data-for]');
+  if (forOption) {
+    picker.group = forOption.dataset.for || null;
+    renderPicker();
+    return picker.search.focus();
+  }
+  if (e.target.closest('[data-action="diners-manage"]')) return openDinersManage();
 });
 
 picker.dialog.addEventListener('keydown', (e) => {
@@ -1078,12 +1097,15 @@ async function deleteDish(id) {
 // ---------------------------------------------------------------------------
 
 async function showHistory(match, token) {
-  // Piatti e ingredienti servono al voto della pagella di ogni settimana.
-  const [weeks, dishes, ingredients] = await Promise.all([api('weeks'), api('dishes'), api('ingredients')]);
+  // Piatti e ingredienti servono al voto della pagella di ogni settimana, i gruppi ai simboli dei piatti.
+  const [weeks, dishes, ingredients, dinerGroups] = await Promise.all([
+    api('weeks'), api('dishes'), api('ingredients'), api('diner-groups'),
+  ]);
   if (token !== renderToken) return;
   state.history = weeks;
   state.dishes = dishes;
   state.ingredients = ingredients;
+  state.dinerGroups = dinerGroups;
 
   app.innerHTML = `
     <div class="page">
@@ -1147,14 +1169,14 @@ function historyCard(week) {
   const todayKey = toKey(new Date());
   const isCurrent = week.week === currentWeekKey();
   const planned = DAYS.reduce((n, d) => n + MEALS.filter((m) => week.meals[d.key][m.key].length).length, 0);
-  const score = planned ? weekScore(week) : null;
+  const scores = planned ? weekScores(week).filter(({ score }) => score.meals) : [];
 
   const cells = weekDays(week.week).map((day) => {
     const head = `<div class="mini-head${toKey(day.date) === todayKey ? ' is-today' : ''}">${day.short} <span>${day.date.getDate()}</span></div>`;
     return head + MEALS.map((meal) => {
       const entries = week.meals[day.key][meal.key];
       const content = entries.length
-        ? entries.map((e) => `<span>${highlight(e.name, state.historyQuery)}</span>`).join('')
+        ? entries.map((e) => `<span>${dinerMark(e.group)}${highlight(e.name, state.historyQuery)}</span>`).join('')
         : '<span class="mini-empty">—</span>';
       return `<div class="mini-cell">${content}</div>`;
     }).join('');
@@ -1164,8 +1186,7 @@ function historyCard(week) {
     <article class="history-week${isCurrent ? ' is-current' : ''}">
       <header class="history-head">
         <a class="history-title" href="#/settimana/${week.week}">${esc(weekRangeLabel(week.week))}</a>
-        ${score ? `<a class="week-grade history-grade grade-${score.grade.toLowerCase()}" href="#/settimana/${week.week}"
-          title="Pagella della settimana: ${score.total}/100" aria-label="Pagella: ${score.grade}, ${score.total} punti su 100">${score.grade}</a>` : ''}
+        ${scores.length ? `<span class="week-grades">${scores.map(({ diner, score }) => gradeBadge(diner, score, `#/settimana/${week.week}`)).join('')}</span>` : ''}
         <span class="badge">${weekRelation(week.week)}</span>
         <span class="history-meta">${plural(planned, 'pasto', 'pasti')} su 14</span>
         <a class="btn btn-sm history-open" href="#/settimana/${week.week}">Apri</a>

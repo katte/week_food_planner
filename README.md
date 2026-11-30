@@ -9,6 +9,7 @@ Chiunque può iscriversi e avere il suo **spazio** (una famiglia, un gruppo, una
 ## Funzioni
 
 - **Settimana**: tabellone con pranzo e cena dei 7 giorni, note e lista della spesa, stampabile in A4. Il giorno di inizio è configurabile (es. sabato, se fai la spesa il sabato).
+- **Per chi**: un piatto della settimana può essere solo per alcuni (es. adulti, bambini). I gruppi li crei tu, con un nome e un simbolo scelto tra quelli pronti; aggiungendo il piatto scegli il gruppo (se no è per tutti) e nel tabellone compare il simbolo accanto al nome. Se nella settimana ci sono piatti solo per alcuni, oltre alla pagella di tutti (solo i piatti per tutti) c'è quella di ogni gruppo che ha piatti suoi, con quelli per tutti più i suoi.
 - **Lista della spesa**: un solo campo per aggiungere; ogni voce va da sola nel suo reparto (frutta, verdura, carne…) grazie a un dizionario di parole comuni. Le voci si riordinano trascinandole; spostandone una in un altro reparto, il sito lo ricorda per le volte successive.
 - **Pagella della settimana**: un voto dalla A alla E su quanto il menù segue le frequenze della dieta mediterranea (verdura a ogni pasto, pesce e legumi almeno 2 volte, poca carne rossa e pochi salumi…), con il dettaglio gruppo per gruppo. I gruppi alimentari dei piatti si riconoscono dal nome e dagli ingredienti della ricetta con un dizionario, senza servizi esterni, e si possono correggere a mano.
 - **Piatti**: i piatti che sai fare, con ricetta, porzioni e costo totale e a porzione. Sotto ogni ingrediente della ricetta c'è il prezzo usato e l'acquisto da cui viene; dal nome si apre una scheda per correggerlo al volo (formato o prezzo al kg degli articoli, gruppo alimentare). Un avviso segnala gli ingredienti che non hanno ancora un prezzo.
@@ -52,6 +53,7 @@ public/                 il sito da pubblicare
   app.js                settimana, piatti, storico, accesso
   shopping.js           lista della spesa: reparti, dizionario, riordino
   nutrition.js          pagella della settimana: gruppi alimentari e frequenze
+  diners.js             gruppi «per chi» (es. adulti, bambini) e il loro simbolo
   recipes.js            ricette e costi
   groceries.js          scontrini, articoli, ingredienti
   users.js              spazio, utenti, iscrizione, recupero password, passkey, gestione
