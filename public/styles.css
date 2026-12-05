@@ -436,13 +436,101 @@ select.input {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
+.slot-head { display: flex; flex-basis: 100%; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; min-height: 20px; }
+
 .slot-label {
-  flex-basis: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--ink-3);
+  cursor: pointer;
+}
+
+.slot-label:hover { color: var(--ink-2); }
+
+/* Nota breve del pasto, nell'angolo («K», «NT»…). */
+.meal-note-box { display: flex; min-width: 0; }
+/* Mentre si scrive, il campo prende lo spazio che resta (sul telefono è poco). */
+.meal-note-box:has(.meal-note-input) { flex: 1; justify-content: flex-end; }
+
+.meal-note {
+  max-width: 9em;
+  overflow: hidden;
+  padding: 1px 7px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--mark);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+/* Senza nota: l'invito compare solo passando col mouse sul pasto. */
+.meal-note.is-empty { border-style: dashed; background: none; font-weight: 600; color: var(--ink-3); opacity: 0; }
+.slot:hover .meal-note.is-empty { opacity: 1; }
+
+/* Niente da preparare: una riga diagonale sul pasto (anche in stampa). */
+.slot.is-off,
+.mini-cell.is-off {
+  background-image: linear-gradient(to top right, transparent calc(50% - 1px), var(--rule-strong) calc(50% - 1px),
+    var(--rule-strong) calc(50% + 1px), transparent calc(50% + 1px));
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.meal-off-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 22px;
+  margin-left: 4px;
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.meal-off-toggle .ico { width: 15px; height: 15px; }
+.meal-off-toggle[aria-pressed="true"] { border-color: var(--ink-2); background: var(--ink-2); color: var(--paper); }
+
+.meal-note-input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  max-width: 7em;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--paper);
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.mini-cell .mini-note {
+  display: inline-block;
+  float: right;
+  margin: 0 0 2px 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--mark);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .chips { display: contents; list-style: none; }
@@ -831,7 +919,7 @@ select.input {
 .score-meals li { padding: 2px 0; overflow-wrap: anywhere; }
 .score-when { color: var(--ink-3); }
 .score-when::after { content: " ·"; }
-.slot[data-fg] { box-shadow: inset 0 0 0 2px var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.slot[data-fg] { box-shadow: inset 0 0 0 2px var(--fg); background-color: color-mix(in srgb, var(--fg) 8%, transparent); }
 
 .score-unknown { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 0; font-size: 13px; color: var(--ink-2); }
 .score-unknown .ico { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--accent); }
@@ -2143,7 +2231,7 @@ ul.notice { padding-left: 32px; }
 
   .app { max-width: none; padding: 0; }
   .week-toolbar { margin: 0 0 6px; }
-  .slot[data-fg] { box-shadow: none; background: none; }
+  .slot[data-fg] { box-shadow: none; background-color: transparent; }
 
   /* Tutto in un foglio (190 mm utili): titolo e tre righe di altezza fissa, che la
      lista della spesa non può allungare. */
@@ -2160,6 +2248,9 @@ ul.notice { padding-left: 32px; }
   .day { min-height: 0; }
   .chip { padding: 0; border: 0; min-height: 0; font-size: 13px; }
   .chip-name::before { content: "• "; }
+  .meal-note.is-empty { display: none; }
+  .slot-head { min-height: 0; }
+  .meal-note { padding: 0 4px; border-color: #000; background: none; font-size: 9px; line-height: 1.2; color: #000; }
   .diner-mark + .chip-name::before { content: none; }
 
   /* Lista della spesa: righe più basse e, se non basta una colonna, la seconda. */

@@ -243,11 +243,17 @@ const draftRecipe = () => state.recipeDraft.lines.map((l) => ({ ...l, quantity: 
 
 // Gruppo alimentare della riga, per la pagella: «poca» se a porzione ce n'è troppo poca per contare.
 function lineGroupHtml(line) {
-  const found = lineFoodGroup({ ...line, quantity: parseDecimal(line.quantity) }, state.recipeDraft.servings);
+  const numeric = { ...line, quantity: parseDecimal(line.quantity) };
+  const found = lineFoodGroup(numeric, state.recipeDraft.servings);
   if (!found) return '';
   const g = FOOD_GROUP[found.group];
   if (found.counts) {
     return `<span class="recipe-group fg fg-${g.key}" title="Nella pagella della settimana il piatto conta come ${g.name.toLowerCase()}">${g.name}</span>`;
+  }
+  const dish = state.dishes.find((d) => d.id === state.recipeDishId);
+  if (lineNamedByDish(numeric, { name: dish.name, servings: state.recipeDraft.servings })) {
+    return `<span class="recipe-group fg fg-${g.key}"
+      title="Conta come ${g.name.toLowerCase()} perché il nome del piatto lo nomina, anche se a porzione ce n'è poco">${g.name}</span>`;
   }
   return `<span class="recipe-group fg fg-${g.key} is-off"
     title="Troppo poca per la pagella: ${Math.round(found.grams)} g a porzione, ne servono almeno ${g.grams}">${g.name}: poca</span>`;

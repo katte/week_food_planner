@@ -181,7 +181,8 @@ def main(base, admin_name=None):
         check("la settimana porta i gruppi «per chi»", week["dinerGroups"] == [group], week["dinerGroups"])
         meals = week["meals"]
         meals["mon"]["lunch"] = [{"dishId": dish["id"], "name": dish["name"], "group": group["id"]}]
-        A.ok("week-save", {"meals": meals, "notes": "nota di A",
+        A.ok("week-save", {"meals": meals, "notes": "nota di A", "mealNotes": {"mon": {"lunch": "K"}},
+                           "mealsOff": {"tue": {"dinner": True}},
                            "shopping": [{"text": "mele di A", "category": "frutta", "done": False}]}, week=key)
         A.ok("shopping-term", {"term": "mele di a", "category": "verdura"})
         rec = A.ok("receipt-save", receipt("TEST Negozio A", "TEST Pollo A", "TEST pollo", 5.0))
@@ -200,7 +201,8 @@ def main(base, admin_name=None):
         check("scontrini", all(r["id"] != rec["id"] for r in B.ok("receipts")))
         check("settimane salvate", B.ok("weeks") == [])
         b_week = B.ok("week", week=date.today().isoformat())
-        check("la settimana di B è vuota", b_week["notes"] == "" and b_week["shopping"] == [])
+        check("la settimana di B è vuota", b_week["notes"] == "" and b_week["shopping"] == []
+              and all(note == "" for day in b_week["mealNotes"].values() for note in day.values()))
         check("reparti imparati", "mele di a" not in b_week["shoppingTerms"])
         check("gruppi «per chi»", B.ok("diner-groups") == [] and b_week["dinerGroups"] == [])
         check("giorno di inizio della settimana", B.ok("me")["weekStartDay"] == 0)
@@ -273,6 +275,8 @@ def main(base, admin_name=None):
         a_weeks = A.ok("weeks")
         check("note e lista della spesa", any(w["notes"] == "nota di A" and w["shopping"][0]["text"] == "mele di A"
                                              for w in a_weeks if w["shopping"]), a_weeks)
+        check("nota del pranzo di lunedì", any(w["mealNotes"]["mon"]["lunch"] == "K" for w in a_weeks), a_weeks)
+        check("cena di martedì senza niente da preparare", any(w["mealsOff"]["tue"]["dinner"] for w in a_weeks), a_weeks)
         check("il piatto nella settimana, con il suo gruppo", any(e["dishId"] == dish["id"] and e["group"] == group["id"]
                                                                 for w in a_weeks for day in w["meals"].values()
                                                                 for e in day["lunch"]), a_weeks)

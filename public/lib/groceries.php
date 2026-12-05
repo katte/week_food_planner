@@ -153,6 +153,8 @@ function migrateSchema(): void
         [$t['shopping'], 'category', 'VARCHAR(20) NULL AFTER text'],
         [$t['dishes'], 'food_groups', "VARCHAR(100) NULL COMMENT 'gruppi alimentari separati da virgole; NULL = riconosciuti da soli' AFTER servings"],
         [$t['ingredients'], 'food_group', "VARCHAR(20) NULL COMMENT 'gruppo alimentare; NULL = riconosciuto dal nome, vuoto = nessuno' AFTER negligible"],
+        [$t['weeks'], 'meal_notes', "TEXT NULL COMMENT 'note brevi dei pasti in JSON' AFTER notes"],
+        [$t['weeks'], 'meals_off', "VARCHAR(200) NULL COMMENT 'pasti senza niente da preparare, es. mon-lunch,sun-dinner' AFTER meal_notes"],
         // Con la sua chiave esterna: eliminando un gruppo, i suoi piatti tornano per tutti.
         [$t['meals'], 'diner_group_id', "INT UNSIGNED NULL COMMENT 'per chi è il piatto; NULL = per tutti' AFTER dish_name,
             ADD FOREIGN KEY (diner_group_id) REFERENCES {$t['diner_groups']} (id) ON DELETE SET NULL"],

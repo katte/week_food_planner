@@ -42,6 +42,7 @@ const ICONS = {
   close: svg('M6 6l12 12M18 6L6 18'),
   print: svg('M7 9V3h10v6M7 17H4v-6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6h-3M7 14h10v7H7z'),
   warn: svg('M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01'),
+  off: svg('M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM4.5 19.5l15-15'),
   grip: svg('M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01'),
   download: svg('M12 3v12M7 10l5 5 5-5M5 21h14'),
   key: svg('M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4'),
@@ -415,7 +416,10 @@ async function showWeek(match, token) {
 
   state.dishes = dishes;
   state.ingredients = ingredients;
-  state.week = { key, meals: data.meals, notes: data.notes, shopping: data.shopping };
+  state.week = {
+    key, meals: data.meals, notes: data.notes, shopping: data.shopping,
+    mealNotes: fullMealNotes(data.mealNotes), mealsOff: fullMealsOff(data.mealsOff),
+  };
   state.lastWeekKey = key;
   state.shoppingTerms = data.shoppingTerms ?? {};
   state.dinerGroups = data.dinerGroups ?? [];
@@ -480,7 +484,8 @@ function weekTemplate(week) {
     <section id="week-score" class="week-score" aria-label="Pagella della settimana" hidden></section>
 
     <p class="hint">
-      Premi <strong>+</strong> per scegliere un piatto dalla tua lista.
+      Premi <strong>+</strong> per scegliere un piatto dalla tua lista. Tocca «Pranzo» o «Cena» per una nota breve
+      (es. K = solo io) o per segnare che non c'è niente da preparare.
       <span class="hint-mouse">Trascina un piatto per spostarlo in un altro pasto (tieni premuto Ctrl per copiarlo).</span>
       <span class="hint-touch">Per spostare un piatto in un altro pasto, tienilo premuto e trascinalo.</span>
     </p>
@@ -504,7 +509,11 @@ function dayTemplate(day, position, todayKey) {
       </header>
       ${MEALS.map((meal) => `
         <div class="slot" data-day="${day.key}" data-meal="${meal.key}">
-          <span class="slot-label">${meal.name}</span>
+          <div class="slot-head">
+            <button type="button" class="slot-label" data-action="meal-note" aria-label="${meal.name}: nota breve"
+              title="Tocca per una nota breve (es. K = solo io)">${meal.name}</button>
+            <span class="meal-note-box"></span>
+          </div>
           <ul class="chips"></ul>
           <button type="button" class="add-btn" data-action="open-picker"
             aria-label="Aggiungi un piatto: ${day.name}, ${meal.name.toLowerCase()}">${ICONS.plus}<span class="add-text">Aggiungi</span></button>
@@ -524,8 +533,94 @@ function renderSlots() {
         </li>`)
       .join('');
     slot.classList.toggle('is-empty', entries.length === 0);
+    if (!slot.querySelector('.meal-note-input')) renderMealNote(slot); // non mentre la si scrive
   }
   renderWeekScore();
+}
+
+// --- Note brevi dei pasti («K» = solo io, «NT» = manca Tommi…) ----------------
+
+const MEAL_NOTE_MAX = 20; // come MAX_MEAL_NOTE in api.php
+
+// Tutte le note della settimana, anche quelle che il server non ha mandato (vuote).
+function fullMealNotes(notes) {
+  return Object.fromEntries(DAYS.map((d) => [d.key, Object.fromEntries(MEALS.map((m) => [m.key, notes?.[d.key]?.[m.key] ?? '']))]));
+}
+
+// I pasti senza niente da preparare (riga diagonale), tutti: true / false.
+function fullMealsOff(off) {
+  return Object.fromEntries(DAYS.map((d) => [d.key, Object.fromEntries(MEALS.map((m) => [m.key, off?.[d.key]?.[m.key] === true]))]));
+}
+
+// Nell'angolo del pasto: la nota, o (passando col mouse) l'invito a scriverne una. Sul pasto,
+// la riga diagonale se non c'è niente da preparare.
+function renderMealNote(slot) {
+  const off = state.week.mealsOff[slot.dataset.day][slot.dataset.meal];
+  slot.classList.toggle('is-off', off);
+  if (off) slot.title = 'Niente da preparare';
+  else slot.removeAttribute('title');
+  const note = state.week.mealNotes[slot.dataset.day][slot.dataset.meal];
+  slot.querySelector('.meal-note-box').innerHTML = note
+    ? `<button type="button" class="meal-note" data-action="meal-note" title="Nota: ${esc(note)} (tocca per cambiarla)">${esc(note)}</button>`
+    : '<button type="button" class="meal-note is-empty" data-action="meal-note" tabindex="-1" aria-hidden="true">+ nota</button>';
+}
+
+function editMealNote(slot) {
+  for (const open of app.querySelectorAll('.meal-note-input')) closeMealNote(open, true); // una alla volta
+  const { day, meal } = slot.dataset;
+  const label = `${weekDays(state.week.key).find((d) => d.key === day).name}, ${MEALS.find((m) => m.key === meal).name.toLowerCase()}`;
+  const box = slot.querySelector('.meal-note-box');
+  const off = state.week.mealsOff[day][meal];
+  box.innerHTML = `<input class="meal-note-input" maxlength="${MEAL_NOTE_MAX}" placeholder="es. K" enterkeyhint="done"
+    autocomplete="off" aria-label="Nota breve: ${label}">
+    <button type="button" class="meal-off-toggle" data-action="meal-off" aria-pressed="${off}"
+      title="Niente da preparare (es. fuori a mangiare)" aria-label="Niente da preparare: ${label}">${ICONS.off}</button>`;
+  const input = box.querySelector('input');
+  input.value = state.week.mealNotes[day][meal];
+  input.focus();
+  input.select();
+}
+
+// Invio o uscita dal campo salvano, Esc annulla.
+function closeMealNote(input, save) {
+  if (input.dataset.closed) return;
+  input.dataset.closed = '1';
+  const slot = input.closest('.slot');
+  const { day, meal } = slot.dataset;
+  const value = input.value.trim().replace(/\s+/g, ' ').slice(0, MEAL_NOTE_MAX);
+  if (save && value !== state.week.mealNotes[day][meal]) {
+    state.week.mealNotes[day][meal] = value;
+    scheduleSave();
+  }
+  renderMealNote(slot);
+}
+
+app.addEventListener('keydown', (e) => {
+  if (!e.target.matches?.('.meal-note-input')) return;
+  if (e.key === 'Enter' || e.key === 'Escape') {
+    e.preventDefault();
+    closeMealNote(e.target, e.key === 'Enter');
+  }
+});
+
+app.addEventListener('focusout', (e) => {
+  if (e.target.matches?.('.meal-note-input')) closeMealNote(e.target, true);
+});
+
+// Il pulsante «niente da preparare» accanto alla nota: il campo resta aperto e attivo.
+app.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.meal-off-toggle')) e.preventDefault();
+});
+
+function toggleMealOff(button) {
+  const slot = button.closest('.slot');
+  const { day, meal } = slot.dataset;
+  const off = !state.week.mealsOff[day][meal];
+  state.week.mealsOff[day][meal] = off;
+  button.setAttribute('aria-pressed', String(off));
+  slot.classList.toggle('is-off', off);
+  scheduleSave();
+  slot.querySelector('.meal-note-input')?.focus();
 }
 
 // La lista della spesa (renderShopping e i suoi eventi) sta in shopping.js.
@@ -551,8 +646,8 @@ function flushWeekSave({ keepalive = false } = {}) {
   if (!saveTimer || !state.week) return saveChain;
   clearTimeout(saveTimer);
   saveTimer = null;
-  const { key, meals, notes, shopping } = state.week;
-  const body = structuredClone({ meals, notes, shopping });
+  const { key, meals, notes, shopping, mealNotes, mealsOff } = state.week;
+  const body = structuredClone({ meals, notes, shopping, mealNotes, mealsOff });
   saveChain = saveChain
     .then(() => api('week-save', { params: { week: key }, body, keepalive }))
     .then(
@@ -1175,10 +1270,12 @@ function historyCard(week) {
     const head = `<div class="mini-head${toKey(day.date) === todayKey ? ' is-today' : ''}">${day.short} <span>${day.date.getDate()}</span></div>`;
     return head + MEALS.map((meal) => {
       const entries = week.meals[day.key][meal.key];
+      const note = week.mealNotes?.[day.key]?.[meal.key];
+      const off = week.mealsOff?.[day.key]?.[meal.key];
       const content = entries.length
         ? entries.map((e) => `<span>${dinerMark(e.group)}${highlight(e.name, state.historyQuery)}</span>`).join('')
         : '<span class="mini-empty">—</span>';
-      return `<div class="mini-cell">${content}</div>`;
+      return `<div class="mini-cell${off ? ' is-off' : ''}"${off ? ' title="Niente da preparare"' : ''}>${note ? `<span class="mini-note">${esc(note)}</span>` : ''}${content}</div>`;
     }).join('');
   }).join('');
 
@@ -1208,6 +1305,8 @@ const actions = {
     const slot = el.closest('.slot');
     openPicker(slot.dataset.day, slot.dataset.meal);
   },
+  'meal-note': (el) => editMealNote(el.closest('.slot')),
+  'meal-off': toggleMealOff,
   'remove-entry': (el) => {
     const slot = el.closest('.slot');
     state.week.meals[slot.dataset.day][slot.dataset.meal].splice(Number(el.closest('.chip').dataset.index), 1);

@@ -52,8 +52,10 @@
  *   POST api.php?action=dish-delete&id=ID          elimina un piatto
  *   GET  api.php?action=weeks                      tutte le settimane salvate, dalla più recente
  *   GET  api.php?action=week&week=AAAA-MM-GG       la settimana che contiene quel giorno (chiave = suo primo giorno)
- *   POST api.php?action=week-save&week=AAAA-MM-GG  salva una settimana (indicata con il primo giorno) { meals, notes, shopping }
- *                                                  (ogni piatto della settimana: { dishId, name, group: id del gruppo o null = tutti })
+ *   POST api.php?action=week-save&week=AAAA-MM-GG  salva una settimana (indicata con il primo giorno) { meals, notes, shopping, mealNotes, mealsOff }
+ *                                                  (ogni piatto della settimana: { dishId, name, group: id del gruppo o null = tutti };
+ *                                                  mealNotes: nota breve di ogni pranzo e cena, es. «K», { mon: { lunch, dinner }, ... };
+ *                                                  mealsOff: pasti senza niente da preparare, { mon: { lunch: true, dinner: false }, ... })
  *   POST api.php?action=shopping-term              ricorda il reparto di una voce della spesa { term, category }
  *   GET  api.php?action=diner-groups               gruppi «per chi» (es. adulti, bambini) con il loro simbolo
  *   POST api.php?action=diner-group-save           crea o modifica un gruppo { id (per modificare), name, icon }
@@ -111,6 +113,7 @@ const DINER_ICONS = [
     'luna', 'torta',
 ];
 const MAX_DINER_GROUPS = 12;
+const MAX_MEAL_NOTE = 20; // caratteri della nota breve di un pranzo o di una cena
 const MAX_BODY = 1000000;
 
 const AUTH_COOKIE = 'wfp_auth';
@@ -230,6 +233,8 @@ function createSchema(): void
             space_id INT UNSIGNED NOT NULL,
             week_start DATE NOT NULL COMMENT 'primo giorno della settimana',
             notes TEXT NOT NULL,
+            meal_notes TEXT NULL COMMENT 'note brevi dei pasti in JSON, per giorno e pasto',
+            meals_off VARCHAR(200) NULL COMMENT 'pasti senza niente da preparare, es. mon-lunch,sun-dinner',
             updated_at DATETIME NOT NULL,
             PRIMARY KEY (space_id, week_start),
             FOREIGN KEY (space_id) REFERENCES {$t['spaces']} (id) ON DELETE CASCADE
@@ -716,6 +721,14 @@ function regroupWeeks(array $weeks, int $startDay): array
                     $result[$target] = $result[$target] ?? emptyWeek($target);
                     $result[$target]['meals'][$dayKey][$meal][] = $entry;
                 }
+                // Anche la nota del pasto, e se non c'è niente da preparare, restano nella sua data.
+                $note = $week['mealNotes'][$dayKey][$meal] ?? '';
+                $off = $week['mealsOff'][$dayKey][$meal] ?? false;
+                if ($note !== '' || $off) {
+                    $result[$target] = $result[$target] ?? emptyWeek($target);
+                    $result[$target]['mealNotes'][$dayKey][$meal] = $note;
+                    $result[$target]['mealsOff'][$dayKey][$meal] = $off;
+                }
             }
         }
     }
@@ -726,12 +739,69 @@ function regroupWeeks(array $weeks, int $startDay): array
 function emptyWeek(string $key): array
 {
     $meals = [];
+    $mealNotes = [];
+    $mealsOff = [];
     foreach (DAYS as $day) {
         foreach (MEALS as $meal) {
             $meals[$day][$meal] = [];
+            $mealNotes[$day][$meal] = '';
+            $mealsOff[$day][$meal] = false;
         }
     }
-    return ['week' => $key, 'meals' => $meals, 'notes' => '', 'shopping' => [], 'updatedAt' => null];
+    return [
+        'week' => $key, 'meals' => $meals, 'mealNotes' => $mealNotes, 'mealsOff' => $mealsOff,
+        'notes' => '', 'shopping' => [], 'updatedAt' => null,
+    ];
+}
+
+// I pasti senza niente da preparare (a cena fuori, ospiti da altri…): { mon: { lunch: true, ... } }.
+// Nel database sono un elenco come «mon-lunch,sun-dinner».
+function mealsOffFromList(?string $list): array
+{
+    $off = emptyWeek('')['mealsOff'];
+    foreach (explode(',', (string) $list) as $item) {
+        [$day, $meal] = array_pad(explode('-', $item, 2), 2, '');
+        if (isset($off[$day][$meal])) {
+            $off[$day][$meal] = true;
+        }
+    }
+    return $off;
+}
+
+function mealsOffList(array $off): ?string
+{
+    $list = [];
+    foreach (DAYS as $day) {
+        foreach (MEALS as $meal) {
+            if (!empty($off[$day][$meal])) {
+                $list[] = "$day-$meal";
+            }
+        }
+    }
+    return $list ? implode(',', $list) : null;
+}
+
+function cleanMealsOff($input): array
+{
+    $off = emptyWeek('')['mealsOff'];
+    foreach (DAYS as $day) {
+        foreach (MEALS as $meal) {
+            $off[$day][$meal] = is_array($input) && ($input[$day][$meal] ?? false) === true;
+        }
+    }
+    return $off;
+}
+
+// Le note brevi dei pasti ripulite: { mon: { lunch: 'K', dinner: '' }, ... } con tutti i pasti.
+function cleanMealNotes($input): array
+{
+    $notes = emptyWeek('')['mealNotes'];
+    foreach (DAYS as $day) {
+        foreach (MEALS as $meal) {
+            $notes[$day][$meal] = cleanLine(is_array($input) ? ($input[$day][$meal] ?? null) : null, MAX_MEAL_NOTE);
+        }
+    }
+    return $notes;
 }
 
 // Tutte le settimane salvate dello spazio (o solo $key), dalla più recente: tre query in tutto.
@@ -742,11 +812,13 @@ function loadWeeks(?string $key = null): array
     $params = $key === null ? [spaceId()] : [spaceId(), $key];
 
     $weeks = [];
-    $stmt = db()->prepare("SELECT week_start, notes, updated_at FROM {$t['weeks']} $filter ORDER BY week_start DESC");
+    $stmt = db()->prepare("SELECT week_start, notes, meal_notes, meals_off, updated_at FROM {$t['weeks']} $filter ORDER BY week_start DESC");
     $stmt->execute($params);
     foreach ($stmt->fetchAll() as $row) {
         $week = emptyWeek($row['week_start']);
         $week['notes'] = $row['notes'];
+        $week['mealNotes'] = cleanMealNotes(json_decode((string) $row['meal_notes'], true));
+        $week['mealsOff'] = mealsOffFromList($row['meals_off']);
         $week['updatedAt'] = isoDateTime($row['updated_at']);
         $weeks[$row['week_start']] = $week;
     }
@@ -831,12 +903,26 @@ function normalizeWeek(array $input, array $dishNames, array $groupIds = []): ar
 
     $notes = isset($input['notes']) && is_string($input['notes']) ? cut($input['notes'], 10000) : '';
 
-    return ['meals' => $meals, 'notes' => $notes, 'shopping' => array_slice($shopping, 0, 300)];
+    return [
+        'meals' => $meals,
+        'mealNotes' => cleanMealNotes($input['mealNotes'] ?? null),
+        'mealsOff' => cleanMealsOff($input['mealsOff'] ?? null),
+        'notes' => $notes,
+        'shopping' => array_slice($shopping, 0, 300),
+    ];
 }
 
 function isEmptyWeek(array $week): bool
 {
     if (trim($week['notes']) !== '' || $week['shopping']) {
+        return false;
+    }
+    foreach ($week['mealNotes'] ?? [] as $notes) {
+        if (array_filter($notes, 'strlen')) {
+            return false;
+        }
+    }
+    if (mealsOffList($week['mealsOff'] ?? []) !== null) {
         return false;
     }
     foreach ($week['meals'] as $meals) {
@@ -876,8 +962,16 @@ function writeWeek(PDO $pdo, string $key, array $week): void
     if (isEmptyWeek($week)) {
         return;
     }
-    $pdo->prepare("INSERT INTO {$t['weeks']} (space_id, week_start, notes, updated_at) VALUES (?, ?, ?, UTC_TIMESTAMP())")
-        ->execute([$space, $key, $week['notes']]);
+    // Delle note dei pasti si salvano solo quelle scritte (nessuna: NULL).
+    $mealNotes = array_filter(array_map(function (array $notes) {
+        return array_filter($notes, 'strlen');
+    }, $week['mealNotes'] ?? []));
+    $pdo->prepare(
+        "INSERT INTO {$t['weeks']} (space_id, week_start, notes, meal_notes, meals_off, updated_at) VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP())"
+    )->execute([
+        $space, $key, $week['notes'], $mealNotes ? json_encode($mealNotes, JSON_UNESCAPED_UNICODE) : null,
+        mealsOffList($week['mealsOff'] ?? []),
+    ]);
 
     $insertMeal = $pdo->prepare(
         "INSERT INTO {$t['meals']} (space_id, week_start, day, meal, position, dish_id, dish_name, diner_group_id)

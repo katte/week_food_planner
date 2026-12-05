@@ -133,23 +133,32 @@ function chosenWordGroups() {
   return groups;
 }
 
-// Tutti i gruppi nominati nel nome di un piatto («Pasta e ceci con le cozze» → legumi, pesce).
-function nameFoodGroups(name) {
+// I gruppi nominati nel nome di un piatto, divisi tra quelli dei suoi ingredienti («Pasta e ceci
+// con le cozze» → legumi, pesce) e quelli del tipo di piatto («carbonara» → salumi, uova).
+function nameFoodGroupParts(name) {
   let padded = ` ${shopTerm(name)} `;
-  const groups = new Set();
+  const named = new Set();
+  const kinds = new Set();
   for (const [phrase, key] of FOOD_INDEX.phrases) {
     if (!padded.includes(phrase)) continue;
-    groups.add(key);
+    named.add(key);
     padded = padded.replace(phrase, ' ');
   }
   const chosen = chosenWordGroups();
   for (const word of padded.trim().split(' ').filter(Boolean)) {
-    const keys = chosen.has(wordKey(word)) ? [chosen.get(wordKey(word))]
-      : Object.hasOwn(DISH_WORDS, word) ? DISH_WORDS[word] : [foodWord(word)];
-    for (const key of keys) if (key) groups.add(key);
+    if (chosen.has(wordKey(word))) named.add(chosen.get(wordKey(word)));
+    else if (Object.hasOwn(DISH_WORDS, word)) for (const key of DISH_WORDS[word]) kinds.add(key);
+    else if (foodWord(word)) named.add(foodWord(word));
   }
-  groups.delete('nessuno');
-  return groups;
+  named.delete('nessuno');
+  kinds.delete('nessuno');
+  return { named, kinds };
+}
+
+// Tutti i gruppi nominati nel nome di un piatto.
+function nameFoodGroups(name) {
+  const { named, kinds } = nameFoodGroupParts(name);
+  return new Set([...named, ...kinds]);
 }
 
 // Grammi a porzione di una riga della ricetta; null senza quantità (o se non è un numero).
@@ -170,23 +179,45 @@ function lineFoodGroup(line, servings) {
   return { group, grams, counts: grams === null || grams >= FOOD_GROUP[group].grams };
 }
 
-// Gruppi riconosciuti dal sito: quelli degli ingredienti della ricetta che contano, più quelli del
-// nome che la ricetta non dice già. Se in ricetta c'è un ingrediente di quel gruppo (per il
-// dizionario o per scelta dell'utente), decide l'ingrediente, con il suo gruppo e la sua quantità:
-// «Salsiccia alla griglia» con la salamella messa tra la carne rossa è carne rossa, non salumi, e
-// una carbonara con poca pancetta non conta come salumi. Le ricette senza la verdura del nome
-// («Pasta zucca e salsiccia» senza la zucca) la prendono comunque dal nome.
-function autoDishGroups(dish) {
-  const groups = new Set();
-  const covered = new Set();
-  for (const line of dish.recipe ?? []) {
-    covered.add(ingredientAutoGroup(ingredientById(line.ingredientId)?.name ?? line.name ?? ''));
+// Le righe della ricetta con il gruppo del dizionario (auto) e quello che vale (group, anche scelto
+// dall'utente): servono a capire a quale ingrediente si riferisce il nome del piatto.
+function recipeLineGroups(dish) {
+  return (dish.recipe ?? []).map((line) => {
     const found = lineFoodGroup(line, dish.servings);
-    if (found) covered.add(found.group);
-    if (found?.counts) groups.add(found.group);
+    return {
+      line,
+      auto: ingredientAutoGroup(ingredientById(line.ingredientId)?.name ?? line.name ?? ''),
+      group: found?.group ?? '',
+      counts: Boolean(found?.counts),
+    };
+  });
+}
+
+// Gruppi riconosciuti dal sito:
+// - gli ingredienti che il nome del piatto nomina contano sempre, anche se in ricetta ce n'è poco
+//   («Pasta con salmone», «Pasta con le alici»); se l'utente ha spostato l'ingrediente in un altro
+//   gruppo vale quello («Salsiccia alla griglia» con la salamella tra la carne rossa: carne rossa);
+// - gli altri ingredienti della ricetta contano se ce n'è abbastanza a porzione;
+// - il tipo di piatto («carbonara», «pizza») vale solo per quello che la ricetta non dice già: una
+//   carbonara con poca pancetta non conta come salumi.
+function autoDishGroups(dish) {
+  const lines = recipeLineGroups(dish);
+  const groups = new Set(lines.filter((l) => l.counts).map((l) => l.group));
+  const { named, kinds } = nameFoodGroupParts(dish.name);
+  for (const group of named) {
+    const same = lines.filter((l) => l.auto === group);
+    if (!same.length || same.some((l) => l.group === group)) groups.add(group);
+    for (const l of same) if (l.group && l.group !== group) groups.add(l.group);
   }
-  for (const group of nameFoodGroups(dish.name)) if (!covered.has(group)) groups.add(group);
+  for (const group of kinds) if (!lines.some((l) => l.auto === group || l.group === group)) groups.add(group);
   return groups;
+}
+
+// La riga conta per la pagella perché il nome del piatto la nomina (anche se ce n'è poca).
+function lineNamedByDish(line, dish) {
+  const { named } = nameFoodGroupParts(dish.name);
+  const [l] = recipeLineGroups({ ...dish, recipe: [line] });
+  return Boolean(l.group) && (named.has(l.group) || named.has(l.auto));
 }
 
 // Gruppi di un piatto: quelli scelti dall'utente (anche nessuno) o quelli riconosciuti.
@@ -212,7 +243,9 @@ function weekScore(week, eats = () => true) {
       const dishes = entries.map((entry) => {
         const dish = state.dishes.find((d) => d.id === entry.dishId);
         const groups = dish ? dishFoodGroups(dish) : nameFoodGroups(entry.name);
-        if (!groups.size && !dish?.foodGroups) unknown.add(entry.name);
+        // Non sa cosa contiene solo un piatto senza ricetta il cui nome non dice niente: con la
+        // ricetta lo sa, anche se nessun ingrediente è di un gruppo (es. riso basmati).
+        if (!groups.size && !dish?.foodGroups && !dish?.recipe?.length) unknown.add(entry.name);
         return { name: entry.name, groups };
       });
       // Un gruppo conta una volta per pasto, anche se in due piatti.
@@ -330,8 +363,9 @@ function renderWeekScore() {
     </div>` : '';
   const howOpen = el.querySelector('.score-how')?.open ? ' open' : ''; // resta aperto mentre si cambia il menù
   const unknown = s.unknown.length ? `
-    <p class="score-unknown">${ICONS.warn}<span>Non so cosa contengono: ${esc(s.unknown.join(', '))}.
-      Indicalo in <a href="#/piatti">I miei piatti</a>, con <b>Modifica</b> o nella ricetta.</span></p>` : '';
+    <p class="score-unknown">${ICONS.warn}<span>Non so cosa contengono (niente ricetta, e il nome non mi dice
+      niente): ${esc(s.unknown.join(', '))}. Indicalo in <a href="#/piatti">I miei piatti</a>, con la ricetta o con
+      <b>Modifica</b>.</span></p>` : '';
   el.innerHTML = `
     <span class="score-grade grade-${s.grade.toLowerCase()}" title="${s.total} punti su 100">${s.grade}</span>
     <div class="score-body">
@@ -346,11 +380,12 @@ function renderWeekScore() {
       ${unknown}
       <details class="score-how"${howOpen}>
         <summary>Come si calcola</summary>
-        <p>Per ogni pasto si guardano i gruppi alimentari dei suoi piatti, riconosciuti dagli ingredienti della ricetta
-          (senza quantità contano sempre; con la quantità, solo se a porzione ce n'è abbastanza: un po' di parmigiano
-          grattugiato non fa di una pasta un piatto di formaggio) e dal nome del piatto, per quello che la ricetta non
-          dice già. Oppure scelti da te in <b>I miei piatti → Modifica</b>. Il gruppo che scegli per un ingrediente
-          vale anche nei nomi dei piatti.
+        <p>Per ogni pasto si guardano i gruppi alimentari dei suoi piatti. Gli ingredienti che il nome del piatto
+          nomina contano sempre («Pasta con salmone» è pesce anche con poco salmone); gli altri ingredienti della
+          ricetta contano senza quantità o se a porzione ce n'è abbastanza (un po' di parmigiano grattugiato non fa di
+          una pasta un piatto di formaggio); nomi di piatti come «carbonara» o «pizza» valgono per quello che la
+          ricetta non dice già. Oppure i gruppi li scegli tu in <b>I miei piatti → Modifica</b>. Il gruppo che scegli
+          per un ingrediente vale anche nei nomi dei piatti.
           Poi si confrontano con le frequenze della piramide della dieta mediterranea: verdura a ogni pasto (30 punti),
           pesce e legumi almeno 2 volte (15 punti ciascuno), carne rossa al massimo 1 (15), salumi al massimo 1 (10),
           carne bianca al massimo 3, uova al massimo 4, formaggi al massimo 3 (5 punti ciascuno). Per ogni volta di
